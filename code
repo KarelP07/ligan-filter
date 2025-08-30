@@ -1,0 +1,190 @@
+#!/bin/bash
+#PBS -N find_best_ligand
+#PBS -l select=1:ncpus=1:mem=2gb
+#PBS -l walltime=00:10:00
+#PBS -j oe
+#PBS -o find_best_ligand.log
+
+# Change to the directory where the job was submitted
+cd $PBS_O_WORKDIR
+
+# Python script embedded in the bash script
+python3 << 'EOF'
+"""
+Script to find the sequence with highest ligand_confidence from a FASTA file
+and save it to a new directory. Designed for MetaCentrum qsub usage.
+"""
+
+import os
+import re
+import sys
+from datetime import datetime
+
+def parse_fasta_file(filename):
+    """
+    Parse FASTA file and extract sequences with ligand_confidence values.
+    
+    Args:
+        filename (str): Path to the FASTA file
+        
+    Returns:
+        list: List of dictionaries containing sequence data
+    """
+    sequences = []
+    
+    try:
+        with open(filename, 'r') as file:
+            content = file.read()
+    except FileNotFoundError:
+        print(f"Error: File '{filename}' not found.")
+        return sequences
+    except IOError:
+        print(f"Error: Could not read file '{filename}'.")
+        return sequences
+    
+    # Split by '>' to get each sequence entry
+    entries = content.split('>')[1:]  # Skip the first empty element
+    
+    for entry in entries:
+        lines = entry.strip().split('\n')
+        if not lines:
+            continue
+            
+        header = lines[0]
+        
+        # Look for ligand_confidence in the header
+        ligand_conf_match = re.search(r'ligand_confidence=([0-9.]+)', header)
+        
+        if ligand_conf_match:
+            ligand_confidence = float(ligand_conf_match.group(1))
+            sequence = ''.join(lines[1:])  # Join all sequence lines
+            
+            sequences.append({
+                'header': header,
+                'ligand_confidence': ligand_confidence,
+                'sequence': sequence
+            })
+    
+    return sequences
+
+def create_output_directory(base_name="best_ligand_results"):
+    """
+    Create output directory with unique name if it already exists.
+    
+    Args:
+        base_name (str): Base name for the directory
+        
+    Returns:
+        str: Path to the created directory
+    """
+    counter = 1
+    output_dir = base_name
+    
+    while os.path.exists(output_dir):
+        output_dir = f"{base_name}_{counter}"
+        counter += 1
+    
+    os.makedirs(output_dir)
+    print(f"Created output directory: {output_dir}")
+    return output_dir
+
+def save_best_sequence(sequences, output_dir, input_filename):
+    """
+    Find and save the sequence with highest ligand_confidence.
+    
+    Args:
+        sequences (list): List of sequence dictionaries
+        output_dir (str): Output directory path
+        input_filename (str): Original input filename for naming output
+    """
+    if not sequences:
+        print("No sequences with ligand_confidence found in the file.")
+        return
+    
+    # Find the sequence with maximum ligand_confidence
+    best_sequence = max(sequences, key=lambda x: x['ligand_confidence'])
+    
+    # Create output filename
+    base_name = os.path.splitext(os.path.basename(input_filename))[0]
+    output_filename = os.path.join(output_dir, f"{base_name}_best_ligand.fa")
+    
+    # Write the best sequence to file
+    with open(output_filename, 'w') as output_file:
+        output_file.write(f">{best_sequence['header']}\n")
+        output_file.write(f"{best_sequence['sequence']}\n")
+    
+    print(f"Best sequence saved to: {output_filename}")
+    print(f"Ligand confidence: {best_sequence['ligand_confidence']}")
+    print(f"Total sequences analyzed: {len(sequences)}")
+    
+    # Create summary file
+    summary_filename = os.path.join(output_dir, f"{base_name}_summary.txt")
+    with open(summary_filename, 'w') as summary_file:
+        summary_file.write(f"Analysis Summary for {input_filename}\n")
+        summary_file.write("=" * 50 + "\n\n")
+        summary_file.write(f"Analysis date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        summary_file.write(f"Input file: {input_filename}\n")
+        summary_file.write(f"Working directory: {os.getcwd()}\n\n")
+        summary_file.write(f"Total sequences analyzed: {len(sequences)}\n")
+        summary_file.write(f"Best ligand confidence: {best_sequence['ligand_confidence']}\n")
+        summary_file.write(f"Best sequence header: {best_sequence['header']}\n\n")
+        
+        summary_file.write("All ligand confidence values (sorted by confidence):\n")
+        summary_file.write("-" * 50 + "\n")
+        for i, seq in enumerate(sorted(sequences, key=lambda x: x['ligand_confidence'], reverse=True), 1):
+            summary_file.write(f"{i:2d}. {seq['ligand_confidence']:.4f} - {seq['header']}\n")
+    
+    print(f"Summary saved to: {summary_filename}")
+
+def main():
+    """Main function to process the analysis."""
+    
+    # Your file path
+    input_file = "cesta do souboru ze ktereho to brát"
+    
+    print("="*60)
+    print("LIGAND CONFIDENCE ANALYZER - MetaCentrum Job")
+    print("="*60)
+    print(f"Start time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f"Working directory: {os.getcwd()}")
+    print(f"Job ID: {os.environ.get('PBS_JOBID', 'N/A')}")
+    print(f"Node: {os.environ.get('PBS_NODEFILE', 'N/A')}")
+    print("-"*60)
+    
+    # Check if input file exists
+    if not os.path.isfile(input_file):
+        print(f"Error: Input file '{input_file}' does not exist.")
+        print("Please check the file path and permissions.")
+        sys.exit(1)
+    
+    print(f"Processing file: {input_file}")
+    
+    # Parse the FASTA file
+    print("Parsing FASTA file...")
+    sequences = parse_fasta_file(input_file)
+    
+    if not sequences:
+        print("No sequences with ligand_confidence values found.")
+        print("Please check that the file contains sequences with ligand_confidence parameters.")
+        sys.exit(1)
+    
+    print(f"Found {len(sequences)} sequences with ligand_confidence values")
+    
+    # Create output directory in current working directory
+    output_dir = create_output_directory("best_ligand_results")
+    
+    # Save the best sequence
+    save_best_sequence(sequences, output_dir, input_file)
+    
+    print("-"*60)
+    print("Analysis completed successfully!")
+    print(f"Results saved in: {os.path.abspath(output_dir)}")
+    print(f"End time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print("="*60)
+
+if __name__ == "__main__":
+    main()
+EOF
+
+echo "Job completed at: $(date)"
+echo "Output files are in: $(pwd)/best_ligand_results*"
